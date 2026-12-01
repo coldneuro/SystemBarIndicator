@@ -7,6 +7,11 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- VRAM usage moved from the memory card of the history overlay to the GPU card, next to the
+  VRAM temperature, and is drawn in light blue to stand apart from the GPU load.
+
 ## [1.4.0] - 2026-12-01
 
 ### Added

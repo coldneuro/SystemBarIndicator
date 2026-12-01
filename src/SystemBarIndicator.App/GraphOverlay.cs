@@ -41,7 +41,8 @@ namespace SystemBarIndicator
         private static readonly Color GpuTempColor = Color.FromArgb(255, 167, 38);
         private static readonly Color VramTempColor = Color.FromArgb(255, 213, 79);
         private static readonly Color RamColor = Color.FromArgb(129, 140, 248);
-        private static readonly Color VramColor = Color.FromArgb(77, 182, 172);
+        // Light blue rather than teal: it shares a chart with the green GPU load.
+        private static readonly Color VramColor = Color.FromArgb(79, 195, 247);
         private static readonly Color DiskReadColor = ((SolidBrush)BarTheme.DiskRead).Color;
         private static readonly Color DiskWriteColor = ((SolidBrush)BarTheme.DiskWrite).Color;
         private static readonly Color NetDownColor = ((SolidBrush)BarTheme.NetDown).Color;
@@ -151,15 +152,19 @@ namespace SystemBarIndicator
             new Card
             {
                 Title = "GPU",
-                IsVisible = () => GpuLoadShown || GpuTempShown || VramTempShown,
+                // VRAM usage lives here rather than in the memory card: next to the VRAM
+                // temperature, one "VRAM" label covers both readings.
+                IsVisible = () => GpuLoadShown || GpuTempShown || VramUsageShown || VramTempShown,
                 Series = () => Collect(
                     (GpuLoadShown, new Series(GpuColor, p => p.GpuUsage, Axis.Percent, Fill: true)),
+                    (VramUsageShown, new Series(VramColor, p => p.GpuVramUsage, Axis.Percent)),
                     (GpuTempShown, new Series(GpuTempColor, p => p.GpuTemperature, Axis.Temperature, Dashed: true)),
                     (VramTempShown, new Series(VramTempColor, p => p.GpuVramTemperature, Axis.Temperature, Dashed: true))),
                 Header = d => Collect(
                     (GpuLoadShown, new Piece(Formatting.FormatPercent(d.GpuUsage), GpuColor)),
                     (GpuTempShown, new Piece(FormatTemp(d.GpuTemperature), GpuTempColor)),
-                    (VramTempShown, new Piece("VRAM", null)),
+                    (VramUsageShown || VramTempShown, new Piece("VRAM", null)),
+                    (VramUsageShown, new Piece(Formatting.FormatPercent(d.GpuVramUsage), VramColor)),
                     (VramTempShown, new Piece(FormatTemp(d.GpuVramTemperature), VramTempColor))),
                 Stats = data => GpuLoadShown ? PercentStats(data, p => p.GpuUsage) : null,
                 Side = Side.Gpu,
@@ -168,17 +173,13 @@ namespace SystemBarIndicator
             new Card
             {
                 Title = "Memory",
-                IsVisible = () => _settings.ShowRam || VramUsageShown,
-                Series = () => Collect(
-                    (_settings.ShowRam, new Series(RamColor, p => p.RamUsage, Axis.Percent, Fill: true)),
-                    (VramUsageShown, new Series(VramColor, p => p.GpuVramUsage, Axis.Percent))),
+                IsVisible = () => _settings.ShowRam,
+                Series = () => new List<Series> { new(RamColor, p => p.RamUsage, Axis.Percent, Fill: true) },
                 Header = d => Collect(
-                    (_settings.ShowRam, new Piece(Formatting.FormatPercent(d.RamUsage), RamColor)),
-                    (_settings.ShowRam && d.RamTotal > 0,
-                        new Piece($"{Formatting.FormatSize(d.RamUsed)} / {Formatting.FormatSize(d.RamTotal)}", null)),
-                    (VramUsageShown, new Piece("VRAM", null)),
-                    (VramUsageShown, new Piece(Formatting.FormatPercent(d.GpuVramUsage), VramColor))),
-                Stats = data => _settings.ShowRam ? PercentStats(data, p => p.RamUsage) : null,
+                    (true, new Piece(Formatting.FormatPercent(d.RamUsage), RamColor)),
+                    (d.RamTotal > 0,
+                        new Piece($"{Formatting.FormatSize(d.RamUsed)} / {Formatting.FormatSize(d.RamTotal)}", null))),
+                Stats = data => PercentStats(data, p => p.RamUsage),
                 Side = Side.Memory,
                 SideColor = RamColor,
             },
