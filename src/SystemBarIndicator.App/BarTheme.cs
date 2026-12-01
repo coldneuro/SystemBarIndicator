@@ -17,7 +17,7 @@ namespace SystemBarIndicator
         private const float BaseMainFontSize = 9f;
         private const float BaseSmallFontSize = 7.5f;
         private const float BaseTitleFontSize = 8.5f;
-        private const float BaseValueFontSize = 13f;
+        private const float BaseValueFontSize = 11f;
 
         private readonly List<IDisposable> _owned = new();
 
@@ -32,6 +32,7 @@ namespace SystemBarIndicator
         public Font TitleFont { get; private set; } = null!;
         public Font ValueFont { get; private set; } = null!;
         public Brush TitleBrush { get; private set; } = null!;
+        public Brush TextBrush { get; private set; } = null!;
         public Brush CardBrush { get; private set; } = null!;
         public Pen GridPen { get; private set; } = null!;
 
@@ -114,6 +115,7 @@ namespace SystemBarIndicator
             Separator = Own(new Pen(Color.FromArgb(60, 60, 60), 1));
             Track = Own(new SolidBrush(Color.FromArgb(55, 55, 62)));
             TitleBrush = Own(new SolidBrush(Color.FromArgb(150, 150, 170)));
+            TextBrush = Own(new SolidBrush(Color.FromArgb(215, 215, 225)));
             CardBrush = Own(new SolidBrush(Color.FromArgb(28, 28, 38)));
             GridPen = Own(new Pen(Color.FromArgb(38, 38, 52), 1));
             OverlayBackground = Color.FromArgb(20, 20, 28);
@@ -125,6 +127,7 @@ namespace SystemBarIndicator
             Separator = Own(new Pen(Color.FromArgb(190, 190, 190), 1));
             Track = Own(new SolidBrush(Color.FromArgb(205, 205, 212)));
             TitleBrush = Own(new SolidBrush(Color.FromArgb(90, 90, 110)));
+            TextBrush = Own(new SolidBrush(Color.FromArgb(35, 35, 45)));
             CardBrush = Own(new SolidBrush(Color.FromArgb(228, 228, 234)));
             GridPen = Own(new Pen(Color.FromArgb(200, 200, 210), 1));
             OverlayBackground = Color.FromArgb(245, 245, 248);

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace SystemBarIndicator.Sensors
@@ -15,6 +16,9 @@ namespace SystemBarIndicator.Sensors
     {
         private const int Success = 0;
         private const int TemperatureGpu = 0; // NVML_TEMPERATURE_GPU
+        private const int ErrorNotSupported = 3;
+        private const int ErrorNotFound = 6;      // no samples newer than the timestamp given
+        private const int ErrorInsufficientSize = 7;
 
         [StructLayout(LayoutKind.Sequential)]
         private struct NvmlUtilization
@@ -29,6 +33,17 @@ namespace SystemBarIndicator.Sensors
             public ulong Total;
             public ulong Free;
             public ulong Used;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NvmlProcessUtilizationSample
+        {
+            public uint Pid;
+            public ulong TimeStamp; // microseconds since the epoch
+            public uint SmUtil;
+            public uint MemUtil;
+            public uint EncUtil;
+            public uint DecUtil;
         }
 
         // System32 only: the process runs elevated, and a DLL looked up next to the exe or
@@ -61,8 +76,18 @@ namespace SystemBarIndicator.Sensors
         [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
         private static extern int nvmlDeviceGetMemoryInfo(IntPtr device, out NvmlMemory memory);
 
+        [DllImport("nvml.dll", ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        private static extern int nvmlDeviceGetProcessUtilization(IntPtr device,
+            [Out] NvmlProcessUtilizationSample[]? utilization, ref uint processSamplesCount, ulong lastSeenTimeStamp);
+
         private readonly IntPtr _device;
         private bool _disposed;
+        // Per-process load: the newest sample seen so far, so each call returns only the
+        // samples taken since the previous one; false once the driver has said it cannot.
+        private ulong _lastProcessSample;
+        private bool _processLoadSupported = true;
+        private NvmlProcessUtilizationSample[] _processSamples = new NvmlProcessUtilizationSample[64];
 
         private NvmlGpu(IntPtr device)
         {
@@ -164,6 +189,61 @@ namespace SystemBarIndicator.Sensors
                 if (nvmlDeviceGetMemoryInfo(_device, out var m) != Success || m.Total == 0)
                     return (null, null);
                 return (m.Used / 1048576f, m.Total / 1048576f);
+            }
+        }
+
+        /// <summary>
+        /// GPU load per process id, in percent of the card's shader units, averaged over the
+        /// samples the driver took since the previous call (it samples on its own schedule,
+        /// about once a second). Null where the driver does not report it; per-process video
+        /// memory is not available at all under WDDM, so it is not asked for.
+        /// </summary>
+        public IReadOnlyDictionary<int, float>? ProcessLoads()
+        {
+            if (!_processLoadSupported)
+                return null;
+
+            try
+            {
+                uint count = (uint)_processSamples.Length;
+                int status = nvmlDeviceGetProcessUtilization(_device, _processSamples, ref count, _lastProcessSample);
+                if (status == ErrorInsufficientSize)
+                {
+                    _processSamples = new NvmlProcessUtilizationSample[Math.Max(count, (uint)_processSamples.Length * 2)];
+                    count = (uint)_processSamples.Length;
+                    status = nvmlDeviceGetProcessUtilization(_device, _processSamples, ref count, _lastProcessSample);
+                }
+
+                if (status == ErrorNotFound)
+                    return new Dictionary<int, float>(); // nothing ran on the GPU since the last call
+                if (status == ErrorNotSupported)
+                {
+                    _processLoadSupported = false;
+                    return null;
+                }
+                if (status != Success)
+                    return null;
+
+                var sums = new Dictionary<int, (float Sum, int Samples)>();
+                for (int i = 0; i < count && i < _processSamples.Length; i++)
+                {
+                    var sample = _processSamples[i];
+                    if (sample.TimeStamp > _lastProcessSample)
+                        _lastProcessSample = sample.TimeStamp;
+                    var (sum, n) = sums.GetValueOrDefault((int)sample.Pid);
+                    sums[(int)sample.Pid] = (sum + sample.SmUtil, n + 1);
+                }
+
+                var loads = new Dictionary<int, float>(sums.Count);
+                foreach (var pair in sums)
+                    loads[pair.Key] = pair.Value.Sum / pair.Value.Samples;
+                return loads;
+            }
+            catch (EntryPointNotFoundException)
+            {
+                // A driver old enough not to export the call.
+                _processLoadSupported = false;
+                return null;
             }
         }
 

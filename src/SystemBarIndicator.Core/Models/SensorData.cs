@@ -1,3 +1,5 @@
+using SystemBarIndicator.Monitoring;
+
 namespace SystemBarIndicator.Models
 {
     public class SensorData
@@ -19,5 +21,10 @@ namespace SystemBarIndicator.Models
         public bool DiskAvailable { get; set; }
         public float NetDown { get; set; }
         public float NetUp { get; set; }
+        /// <summary>
+        /// The heaviest processes, on the ticks that sampled them (only while the graph
+        /// overlay is open, every couple of seconds); null on every other tick.
+        /// </summary>
+        public ProcessTop? Processes { get; set; }
     }
 }

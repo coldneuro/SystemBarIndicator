@@ -15,16 +15,16 @@ SystemBarIndicator.sln
 ├── src/
 │   ├── SystemBarIndicator.Core/   # net10.0 — platform-independent core (no WinForms)
 │   │   ├── Models/                #   SensorData, DataPoint, DataHistory
-│   │   ├── Monitoring/            #   LoadLevel + thresholds, CpuLoad, VramLoad, CpuTemperaturePicker
+│   │   ├── Monitoring/            #   LoadLevel + thresholds, CpuLoad, VramLoad, CpuTemperaturePicker, ProcessUsage
 │   │   ├── Configuration/         #   AppSettings, SettingsStore, WindowPlacement, ColorCodec
 │   │   ├── Updates/               #   UpdateVersion, UpdateAssets, ReleaseChecksums
-│   │   └── Util/                  #   Formatting, Ema, AutoScale, SmoothingRates, RepeatedFailureFilter, RefreshThrottle
+│   │   └── Util/                  #   Formatting, Ema, AutoScale, SmoothingRates, RepeatedFailureFilter, RefreshThrottle, ChartScale
 │   └── SystemBarIndicator.App/    # net10.0-windows — WinForms UI + Windows sensors (WinExe)
 │       ├── Program.cs             #   MainForm: the taskbar bar, drawing, tray
-│       ├── GraphOverlay.cs        #   pop-up graphs
+│       ├── GraphOverlay.cs        #   pop-up history: resource cards + top processes
 │       ├── SettingsForm.cs        #   appearance settings window
 │       ├── BarTheme.cs            #   swappable GDI+ resources (theme + font scale)
-│       ├── Sensors/               #   SensorPoller + Cpu/Ram/Disk/Network/Hardware/NvmlGpu (PerfCounter, P/Invoke, LHM, NVML)
+│       ├── Sensors/               #   SensorPoller + Cpu/Ram/Disk/Network/Hardware/NvmlGpu/ProcessSampler (PerfCounter, P/Invoke, LHM, NVML)
 │       ├── Updates/               #   UpdateChecker (GitHub API), UpdateInstaller (self-update)
 │       └── Logging/Logger.cs      #   file logger
 └── tests/
@@ -109,6 +109,33 @@ dotnet run --project src/SystemBarIndicator.App   # run the app
   Failures are logged when they start, change or stop (`Core/Util/RepeatedFailureFilter`),
   never once per tick. The graph overlay has no timer of its own: the bar calls
   `GraphOverlay.RefreshData` with each snapshot.
+- **History overlay.** `GraphOverlay` draws one card per resource (CPU, GPU, memory, disk,
+  network) rather than one chart per value: ten charts ran off the screen. A card is shown
+  when its settings flags are on **and** the bar's availability latches say the sensor
+  exists. Scales come from `Core/Util/ChartScale` (tested): percentages are 0–100,
+  temperatures get a range in whole tens around the readings, at least 30 °C wide (a fixed
+  0–100 drew them as flat lines), and disk/network a 1–2–5 ceiling (network rounded in MB/s
+  above 512 KB/s — `RateCeiling` — or 10 000 KB/s would read "9.8 MB/s"), mirrored — read/download
+  up, write/upload down. A temperature that shares a card with a load line is dashed and
+  labelled on the left; a missing reading (0) holds the previous value rather than
+  dropping the line. Points are placed at a fixed step from the right
+  (`DataHistory.Capacity`), so the time axis does not stretch while the history fills.
+  Pixel sizes are multiplied by `DeviceDpi / 96 × FontScale` (fonts in points already
+  follow the DPI); the name `Scale` is taken by `Control`, hence `UiScale`.
+- **Top processes.** `Sensors/ProcessSampler` reads every process in one
+  `NtQuerySystemInformation(SystemProcessInformation)` call (x64 offsets of
+  `SYSTEM_PROCESS_INFORMATION`, so it refuses to start in a 32-bit process); opening each
+  process through `System.Diagnostics.Process` would cost a handle and several calls per
+  process. Even so it is ~9 ms with ~650 processes, since the call walks every thread too,
+  so `SensorPoller` samples only while `WantProcesses` is set (the overlay is open) and at
+  most every 2 s. `Core/Monitoring/ProcessUsageTracker` (tested) turns snapshots into rates —
+  keyed by pid **and** creation time, since pids are reused — and groups by name. The first
+  snapshot after opening is only a baseline (`HasRates = false`), so the throttle is reset
+  to take the next one on the following tick. GPU load per process comes from NVML
+  (`nvmlDeviceGetProcessUtilization`, ~0.3 ms, NVIDIA only, in NVML mode only); WDDM does not
+  report per-process video memory, and there is no per-process network figure short of ETW,
+  so the network card shows the window's traffic instead. "I/O" is every read and write a
+  process makes, network included, not only disk.
 - **Network.** `NetworkSensor` caches the interface list: `GetAllNetworkInterfaces` cost
   ~14 ms per tick, the per-interface counters are cheap. The list is rebuilt on
   `NetworkChange` events, when an interface stops answering, and every 30 s.

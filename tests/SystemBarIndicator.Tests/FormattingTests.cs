@@ -19,6 +19,19 @@ namespace SystemBarIndicator.Tests
             Assert.Equal(expected, Formatting.FormatSpeed(kbps));
         }
 
+        [Theory]
+        [InlineData(0d, "0 KB")]
+        [InlineData(-5d, "0 KB")]
+        [InlineData(12288d, "12 KB")]
+        [InlineData(1048576d, "1 MB")]
+        [InlineData(859832320d, "820 MB")]
+        [InlineData(1073741824d, "1.0 GB")]
+        [InlineData(4402341478d, "4.1 GB")]
+        public void FormatSize_PicksTheUnit(double bytes, string expected)
+        {
+            Assert.Equal(expected, Formatting.FormatSize(bytes));
+        }
+
         [Fact]
         public void FormatSpeed_UsesInvariantDecimalPoint()
         {

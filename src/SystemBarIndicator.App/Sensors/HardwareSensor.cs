@@ -266,6 +266,12 @@ namespace SystemBarIndicator.Sensors
             return null;
         }
 
+        /// <summary>
+        /// GPU load per process id, while the readings come from NVML; null otherwise
+        /// (LibreHardwareMonitor has no per-process figures).
+        /// </summary>
+        public IReadOnlyDictionary<int, float>? GetGpuProcessLoads() => _nvml?.ProcessLoads();
+
         public void Dispose()
         {
             _nvml?.Dispose();

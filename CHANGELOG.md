@@ -7,6 +7,27 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- The history overlay lists the three processes using the most CPU, GPU, memory and disk
+  I/O, next to the chart of each. Processes sharing a name are added up (`chrome ×24`).
+  GPU load per process comes from the NVIDIA driver and is not shown on other cards. The
+  process list is read only while the overlay is open, every two seconds. The network card
+  shows how much was received and sent over the window instead.
+
+### Changed
+
+- The history overlay is redrawn as five cards — CPU, GPU, memory, disk, network — instead
+  of ten single charts. It no longer runs off the bottom of the screen with every section on.
+- Charts have labelled scales, and temperatures get a range around their readings instead
+  of 0–100, where 63, 70 and 78 °C were all drawn as the same flat line near the top. A
+  temperature is drawn dashed over the load of the same part, on its own scale.
+- Each card shows the minimum, average and maximum of the window (the peak for disk and
+  network). Disk read and write, and network download and upload, are drawn mirrored above
+  and below a common zero line on a rounded scale, instead of summed into one line.
+- The charts fill in from the right at a fixed time step, so the time scale no longer
+  stretches while the history is still short.
+
 ## [1.3.1] - 2026-11-20
 
 ### Fixed

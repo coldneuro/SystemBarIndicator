@@ -177,6 +177,8 @@ namespace SystemBarIndicator
 
         // The latest snapshot from the poller. Replaced, never mutated, on the UI thread.
         private SensorData _current = new();
+        // The latest top-process lists; only sampled while the graph overlay is open.
+        private ProcessTop? _processes;
         // Failures while applying a snapshot to the UI, so a repeating one logs once.
         private readonly RepeatedFailureFilter _applyFailures = new();
 
@@ -526,6 +528,8 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             try
             {
                 _current = reading;
+                if (reading.Processes != null)
+                    _processes = reading.Processes;
 
                 _hasCpuTemp |= reading.CpuTemperature > 0f;
                 _hasGpu |= reading.GpuUsage > 0f || reading.GpuTemperature > 0f;
@@ -592,9 +596,18 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
         {
             if (_graphOverlay == null || _graphOverlay.IsDisposed)
             {
-                _graphOverlay = new GraphOverlay(_history, GetCurrentData, this, _theme, _settings);
+                // The process list is read only while the overlay is open, starting afresh
+                // each time — a list from minutes ago would be misleading.
+                _processes = null;
+                _poller.WantProcesses = true;
+                _graphOverlay = new GraphOverlay(_history, GetCurrentData, () => _processes, this, _theme, _settings);
                 _graphOverlay.PositionAboveParent();
-                _graphOverlay.FormClosed += (s, e) => { _graphOverlay = null; };
+                _graphOverlay.FormClosed += (s, e) =>
+                {
+                    _graphOverlay = null;
+                    _poller.WantProcesses = false;
+                    _processes = null;
+                };
                 _graphOverlay.Show();
             }
             else

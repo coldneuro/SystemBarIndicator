@@ -25,6 +25,9 @@ namespace SystemBarIndicator.Sensors
         // The VRAM temperature costs a full LibreHardwareMonitor pass over an NVIDIA card,
         // while memory heats and cools over seconds; see HardwareSensor.
         private static readonly TimeSpan VramTemperaturePeriod = TimeSpan.FromSeconds(5);
+        // The process list costs ~9 ms per snapshot on a busy machine, and a top list that
+        // reshuffles every second is hard to read anyway.
+        private static readonly TimeSpan ProcessPeriod = TimeSpan.FromSeconds(2);
         private static readonly TimeSpan JoinTimeout = TimeSpan.FromSeconds(3);
 
         private readonly CpuSensor? _cpu;
@@ -32,9 +35,11 @@ namespace SystemBarIndicator.Sensors
         private readonly DiskSensor? _disk;
         private readonly NetworkSensor? _network;
         private readonly HardwareSensor? _hardware;
+        private readonly ProcessSampler? _processes;
 
         private readonly RepeatedFailureFilter _failures = new();
         private readonly RefreshThrottle _vramTemperature = new(VramTemperaturePeriod);
+        private readonly RefreshThrottle _processThrottle = new(ProcessPeriod);
         private readonly Stopwatch _clock = Stopwatch.StartNew();
         // Wakes the thread early: to stop, or to pick up a changed interval at once.
         private readonly AutoResetEvent _wake = new(false);
@@ -47,6 +52,9 @@ namespace SystemBarIndicator.Sensors
         // Set by the UI thread when the VRAM temperature is switched on, so it shows up on
         // the next tick instead of up to a period later.
         private int _vramTemperatureRequested;
+        private volatile bool _wantProcesses;
+        // Set by the UI thread when the overlay opens: the poller starts a fresh baseline.
+        private int _processesRequested;
         // The first read always includes the slow pass, so every sensor gets a chance to
         // report a value and the availability latches learn what exists — even for a
         // section that is currently turned off.
@@ -78,6 +86,9 @@ namespace SystemBarIndicator.Sensors
 
             try { _hardware = new HardwareSensor(); }
             catch (Exception ex) { Logger.Error("HardwareSensor.init", ex); }
+
+            try { _processes = new ProcessSampler(); }
+            catch (Exception ex) { Logger.Error("ProcessSampler.init", ex); }
         }
 
         /// <summary>The poll period; takes effect immediately.</summary>
@@ -98,6 +109,23 @@ namespace SystemBarIndicator.Sensors
                 if (value && !_wantVramTemperature)
                     Interlocked.Exchange(ref _vramTemperatureRequested, 1);
                 _wantVramTemperature = value;
+            }
+        }
+
+        /// <summary>
+        /// Whether the top processes are wanted — only while the graph overlay is open, so
+        /// the process list costs nothing the rest of the time.
+        /// </summary>
+        public bool WantProcesses
+        {
+            set
+            {
+                if (value && !_wantProcesses)
+                {
+                    Interlocked.Exchange(ref _processesRequested, 1);
+                    _wake.Set();
+                }
+                _wantProcesses = value;
             }
         }
 
@@ -219,7 +247,29 @@ namespace SystemBarIndicator.Sensors
                 });
             }
 
+            if (_processes != null && ProcessesDue())
+            {
+                Sample("ProcessSampler", () =>
+                {
+                    r.Processes = _processes.Sample(_hardware?.GetGpuProcessLoads());
+                    // The first snapshot after opening is only a baseline for the rates;
+                    // take the next one on the following tick rather than a period later.
+                    if (!r.Processes.HasRates)
+                        _processThrottle.Reset();
+                });
+            }
+
             return r;
+        }
+
+        private bool ProcessesDue()
+        {
+            if (Interlocked.Exchange(ref _processesRequested, 0) == 1)
+            {
+                _processes!.Reset();
+                _processThrottle.Reset();
+            }
+            return _wantProcesses && _processThrottle.TryClaim(_clock.Elapsed);
         }
 
         private bool SlowPassDue()
@@ -285,6 +335,7 @@ namespace SystemBarIndicator.Sensors
             _disk?.Dispose();
             _network?.Dispose();
             _hardware?.Dispose();
+            _processes?.Dispose();
             _wake.Dispose();
         }
     }

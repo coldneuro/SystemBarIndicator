@@ -44,6 +44,9 @@ namespace SystemBarIndicator.Models
 
         public int Count => _history.Count;
 
+        /// <summary>The most points kept; older ones are dropped.</summary>
+        public int Capacity => _maxPoints;
+
         public void Clear()
         {
             _history.Clear();

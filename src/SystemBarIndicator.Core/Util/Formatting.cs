@@ -52,5 +52,20 @@ namespace SystemBarIndicator.Util
                 return string.Format(CultureInfo.InvariantCulture, "{0:F0}KB/s", kbps);
             return string.Format(CultureInfo.InvariantCulture, "{0:F0}B/s", kbps * 1024f);
         }
+
+        /// <summary>
+        /// An amount of memory or data in bytes: KB below a megabyte, whole MB below a
+        /// gigabyte, GB with one decimal above. Negatives and NaN-like inputs read as zero.
+        /// </summary>
+        public static string FormatSize(double bytes)
+        {
+            double b = double.IsNaN(bytes) || bytes < 0 ? 0 : bytes;
+            const double KB = 1024, MB = KB * 1024, GB = MB * 1024;
+            if (b >= GB)
+                return string.Format(CultureInfo.InvariantCulture, "{0:F1} GB", b / GB);
+            if (b >= MB)
+                return string.Format(CultureInfo.InvariantCulture, "{0:F0} MB", b / MB);
+            return string.Format(CultureInfo.InvariantCulture, "{0:F0} KB", b / KB);
+        }
     }
 }

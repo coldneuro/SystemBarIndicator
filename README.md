@@ -20,9 +20,12 @@ as a pair of bars rather than numbers — ▼ is read/download, ▲ is write/upl
 auto-scaled to recent peaks.
 
 Click the bar and it unfolds into the history overlay, covering the last 120 samples — two
-minutes at the default 1 s poll interval, one to ten minutes at the others:
+minutes at the default 1 s poll interval, one to ten minutes at the others. There is one card
+per resource: CPU, GPU, memory, disk and network. Each has its chart with a labelled scale
+(temperatures dashed, on their own scale), the window's min/avg/max, and on the right the
+processes using the most of it — or, for the network, how much came and went:
 
-<img src="docs/graphs.png" alt="The history overlay above the bar: charts for CPU, CPU temperature, RAM, GPU, GPU temperature, VRAM usage, VRAM temperature, disk read/write and network download/upload" width="420">
+<img src="docs/graphs.png" alt="The history overlay above the bar: cards for CPU, GPU, memory, disk and network, each with a chart and the top processes" width="420">
 
 The overlay tracks the bar — it follows it around the screen, shows only the sections you
 have enabled, and opens downwards instead of upwards if you drag the bar to the top half of
@@ -38,8 +41,9 @@ the screen.
   costs more than everything else the bar does together)
 - **Disk** — read/write throughput as a smoothed dual bar
 - **Network** — download/upload throughput as a smoothed dual bar
-- **Graph overlay** — click the bar for ten history charts (CPU, CPU temp, RAM, GPU,
-  GPU temp, VRAM, VRAM temp, disk R/W, net down, net up) over the last ~120 samples
+- **Graph overlay** — click the bar for the last ~120 samples: one card each for CPU, GPU,
+  memory, disk and network, with labelled scales, min/avg/max and the top three processes
+  by CPU, GPU (NVIDIA), memory and I/O. Processes are read only while the overlay is open
 - **Load colouring** — values change colour as load crosses the warning/critical thresholds
 - **Always on top** — the bar keeps its z-order above the taskbar
 - **Tray icon** — shows `CPU / RAM / GPU` in the tooltip, with a context menu
@@ -180,7 +184,7 @@ This app reads hardware sensors, so it is worth being explicit about what it doe
   Nothing about you or your machine is sent: no telemetry, no analytics, no identifiers
   beyond the `User-Agent` GitHub requires. Turn it off with *Install updates automatically*
   in the settings and the app makes no network requests at all. Network counters are read
-  locally from the OS either way.
+  locally from the OS either way, and so is the process list in the overlay.
 - **Why administrator rights.** Temperatures come from
   [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor),
   which reads CPU sensors through a kernel driver — that needs elevation. Load, RAM, disk,
@@ -212,16 +216,16 @@ This app reads hardware sensors, so it is worth being explicit about what it doe
 src/
 ├── SystemBarIndicator.Core/       # net10.0 — platform-independent, unit-tested
 │   ├── Models/                    #   SensorData, DataPoint, DataHistory
-│   ├── Monitoring/                #   Load levels, CPU load and temperature picking, VRAM load
+│   ├── Monitoring/                #   Load levels, CPU load and temperature picking, VRAM load, top processes
 │   ├── Configuration/             #   AppSettings, SettingsStore, WindowPlacement, ColorCodec
 │   ├── Updates/                   #   Release tag, asset and checksum rules, failure classes
-│   └── Util/                      #   Formatting, Ema, AutoScale, SmoothingRates, throttling
+│   └── Util/                      #   Formatting, Ema, AutoScale, SmoothingRates, chart scales, throttling
 └── SystemBarIndicator.App/        # net10.0-windows — WinForms UI + Windows sensors
     ├── Program.cs                 #   Entry point + MainForm (the taskbar bar)
-    ├── GraphOverlay.cs            #   History graph overlay
+    ├── GraphOverlay.cs            #   History overlay: resource cards with top processes
     ├── SettingsForm.cs            #   Appearance settings, live preview
     ├── BarTheme.cs                #   Swappable GDI+ resources (theme, font scale)
-    ├── Sensors/                   #   Background poller; Cpu, Ram, Disk, Network, Hardware (LHM, NVML)
+    ├── Sensors/                   #   Background poller; Cpu, Ram, Disk, Network, Hardware (LHM, NVML), processes
     ├── Updates/                   #   GitHub Releases check and self-update
     └── Logging/Logger.cs          #   File logger
 

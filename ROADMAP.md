@@ -10,7 +10,8 @@ they are the things most likely to be picked up, in roughly that order.
 - Fixed-width value slots and availability latches, so the layout never jumps when a value
   changes width or a sensor drops out for a tick
 - Content-driven bar width, measured per frame (correct under PerMonitorV2 DPI)
-- History overlay with ten charts over the last ~120 samples
+- History overlay over the last ~120 samples: one card per resource with labelled scales,
+  min/avg/max and the top processes by CPU, GPU (NVIDIA), memory and I/O
 - Smoothed disk/network dual bars — EMA plus an auto-scaling full-scale value, recalibrated
   when the poll interval changes
 - Tray icon with tooltip and context menu
