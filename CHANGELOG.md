@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-01
+
 ### Changed
 
 - VRAM usage moved from the memory card of the history overlay to the GPU card, next to the
@@ -193,7 +195,8 @@ individual steps are in the commit log.
 - Unit tests covering all of `Core`; CI builds and tests on `windows-latest` with warnings
   as errors.
 
-[Unreleased]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.4.1...HEAD
+[1.4.1]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.3.0...v1.3.1
 [1.3.0]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.2.0...v1.3.0
