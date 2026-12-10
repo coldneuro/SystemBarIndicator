@@ -7,6 +7,8 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-10
+
 ### Added
 
 - Alerts on extreme readings. When CPU, GPU or VRAM temperature, RAM usage or CPU load
@@ -205,7 +207,8 @@ individual steps are in the commit log.
 - Unit tests covering all of `Core`; CI builds and tests on `windows-latest` with warnings
   as errors.
 
-[Unreleased]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.4.1...HEAD
+[Unreleased]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.4.1...v1.5.0
 [1.4.1]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/coldneuro/SystemBarIndicator/compare/v1.3.0...v1.3.1
