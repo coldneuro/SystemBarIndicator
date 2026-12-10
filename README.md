@@ -45,6 +45,9 @@ the screen.
   memory, disk and network, with labelled scales, min/avg/max and the top three processes
   by CPU, GPU (NVIDIA), memory and I/O. Processes are read only while the overlay is open
 - **Load colouring** — values change colour as load crosses the warning/critical thresholds
+- **Alerts** — when a reading stays at an extreme (CPU, GPU or VRAM temperature, a nearly full
+  RAM, a CPU pinned at the ceiling for a minute) a soft chime plays and the value pulses in
+  the bar until it comes back down; see [Alerts](#alerts)
 - **Always on top** — the bar keeps its z-order above the taskbar
 - **Tray icon** — shows `CPU / RAM / GPU` in the tooltip, with a context menu
 - **Remembered position** — drag the bar anywhere; it returns there after a restart, and
@@ -132,6 +135,36 @@ the bar is moved back into the visible area.
 - temperature in °C or °F
 - automatic update installation on or off
 
+## Alerts
+
+The bar can tell you when something runs at an extreme for longer than a spike. A reading
+must stay at or above its threshold for 10 seconds (CPU load: one minute) before the alert
+goes off; it then lasts until the reading falls 5 °C or 5 points below the threshold, so a
+value hovering on the line does not switch it on and off.
+
+| Reading | Default threshold | On by default |
+|---------|-------------------|---------------|
+| CPU temperature | 90 °C | yes |
+| GPU temperature | 85 °C | yes |
+| VRAM temperature | 100 °C (GDDR6X throttles around 110) | yes |
+| RAM usage | 95 % — past that Windows starts paging | yes |
+| CPU load | 95 % for a minute — usually a stuck process | yes |
+| GPU load | 95 % | no — this is what a game looks like |
+| VRAM usage | 95 % | no — games fill the video memory on purpose |
+
+When an alert goes off:
+
+- a short chime plays — a two-note bell or a soft three-note marimba, synthesised by the app
+  (no sound files), with its own volume and a **Test** button in the settings. While the
+  alert lasts it repeats at most every five minutes;
+- the value pulses in the bar with a soft red frame, if that section is shown;
+- the tray tooltip says what is high and for how long.
+
+Everything is in the **Alerts** block of `Settings...`: the whole feature, the sound, the
+pulse and each rule can be turned off, and the thresholds changed (temperatures in the unit
+the bar uses). **Mute Alerts for 1 Hour** in the tray menu silences the sound and the pulse
+for a render or a stress test; the alerts are still logged to `app.log`.
+
 ## Configuration files
 
 | Path | Contents |
@@ -217,13 +250,14 @@ src/
 ├── SystemBarIndicator.Core/       # net10.0 — platform-independent, unit-tested
 │   ├── Models/                    #   SensorData, DataPoint, DataHistory
 │   ├── Monitoring/                #   Load levels, CPU load and temperature picking, VRAM load, top processes
+│   ├── Alerts/                    #   Alert rules and state (hold, hysteresis, chime repeat, mute), chime synthesis
 │   ├── Configuration/             #   AppSettings, SettingsStore, WindowPlacement, ColorCodec
 │   ├── Updates/                   #   Release tag, asset and checksum rules, failure classes
 │   └── Util/                      #   Formatting, Ema, AutoScale, SmoothingRates, chart scales, throttling
 └── SystemBarIndicator.App/        # net10.0-windows — WinForms UI + Windows sensors
     ├── Program.cs                 #   Entry point + MainForm (the taskbar bar)
     ├── GraphOverlay.cs            #   History overlay: resource cards with top processes
-    ├── SettingsForm.cs            #   Appearance settings, live preview
+    ├── SettingsForm.cs            #   Appearance and alert settings, live preview
     ├── BarTheme.cs                #   Swappable GDI+ resources (theme, font scale)
     ├── Sensors/                   #   Background poller; Cpu, Ram, Disk, Network, Hardware (LHM, NVML), processes
     ├── Updates/                   #   GitHub Releases check and self-update

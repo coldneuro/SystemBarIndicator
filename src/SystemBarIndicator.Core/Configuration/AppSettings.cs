@@ -67,6 +67,9 @@ namespace SystemBarIndicator.Configuration
         public bool ShowDisk { get; set; } = true;
         public bool ShowNetwork { get; set; } = true;
 
+        // --- Alerts ---
+        public AlertSettings Alerts { get; set; } = new();
+
         public const double MinOpacity = 0.30;
         public const double MaxOpacity = 1.00;
         public const double DefaultOpacity = 0.92;
@@ -107,6 +110,8 @@ namespace SystemBarIndicator.Configuration
                 s.Theme = ThemeNames.Dark;
 
             s.BackgroundColor = ColorCodec.Normalize(s.BackgroundColor);
+
+            s.Alerts = s.Alerts.Normalized();
 
             // A completely empty bar cannot be grabbed with the mouse — keep at least CPU.
             if (!s.ShowCpu && !s.ShowRam && !s.ShowGpu && !s.ShowDisk && !s.ShowNetwork &&
@@ -156,7 +161,9 @@ namespace SystemBarIndicator.Configuration
             ShowGpuVramUsage = ShowGpuVramUsage,
             ShowGpuVramTemp = ShowGpuVramTemp,
             ShowDisk = ShowDisk,
-            ShowNetwork = ShowNetwork
+            ShowNetwork = ShowNetwork,
+            // JSON can hold "Alerts": null despite the annotation.
+            Alerts = (Alerts ?? new AlertSettings()).Clone()
         };
 
         /// <summary>

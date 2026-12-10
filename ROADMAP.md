@@ -29,6 +29,8 @@ they are the things most likely to be picked up, in roughly that order.
   external script with rollback, and restart through the scheduled task
 - Sensor polling on a background thread, NVIDIA readings through NVML, per-source failure
   isolation — about a third of the earlier CPU cost and no UI stalls
+- Alerts on extreme readings: per-reading thresholds with a hold time and hysteresis, a
+  synthesised chime, a pulsing value in the bar, and a one-hour mute in the tray menu
 
 ## Ideas
 
@@ -54,7 +56,6 @@ they are the things most likely to be picked up, in roughly that order.
 
 **Behaviour**
 - Auto-hide over fullscreen apps (games, video)
-- Threshold notifications
 - Exporting history to CSV/JSON
 
 **Code**

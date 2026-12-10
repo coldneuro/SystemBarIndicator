@@ -16,13 +16,14 @@ SystemBarIndicator.sln
 │   ├── SystemBarIndicator.Core/   # net10.0 — platform-independent core (no WinForms)
 │   │   ├── Models/                #   SensorData, DataPoint, DataHistory
 │   │   ├── Monitoring/            #   LoadLevel + thresholds, CpuLoad, VramLoad, CpuTemperaturePicker, ProcessUsage
-│   │   ├── Configuration/         #   AppSettings, SettingsStore, WindowPlacement, ColorCodec
+│   │   ├── Alerts/                #   AlertMetric(s), AlertMonitor, Chime (WAV synthesis)
+│   │   ├── Configuration/         #   AppSettings, AlertSettings, SettingsStore, WindowPlacement, ColorCodec
 │   │   ├── Updates/               #   UpdateVersion, UpdateAssets, ReleaseChecksums
 │   │   └── Util/                  #   Formatting, Ema, AutoScale, SmoothingRates, RepeatedFailureFilter, RefreshThrottle, ChartScale
 │   └── SystemBarIndicator.App/    # net10.0-windows — WinForms UI + Windows sensors (WinExe)
 │       ├── Program.cs             #   MainForm: the taskbar bar, drawing, tray
 │       ├── GraphOverlay.cs        #   pop-up history: resource cards + top processes
-│       ├── SettingsForm.cs        #   appearance settings window
+│       ├── SettingsForm.cs        #   settings window (appearance, sections, alerts)
 │       ├── BarTheme.cs            #   swappable GDI+ resources (theme + font scale)
 │       ├── Sensors/               #   SensorPoller + Cpu/Ram/Disk/Network/Hardware/NvmlGpu/ProcessSampler (PerfCounter, P/Invoke, LHM, NVML)
 │       ├── Updates/               #   UpdateChecker (GitHub API), UpdateInstaller (self-update)
@@ -136,6 +137,26 @@ dotnet run --project src/SystemBarIndicator.App   # run the app
   report per-process video memory, and there is no per-process network figure short of ETW,
   so the network card shows the window's traffic instead. "I/O" is every read and write a
   process makes, network included, not only disk.
+- **Alerts.** `Core/Alerts/AlertMonitor` (tested) owns the rules: a reading must stay at or
+  above its threshold for `AlertMetrics.Hold` (10 s; 60 s for CPU load, which is busy for
+  a while all the time) before an alert is raised, and the alert ends only 5 below the
+  threshold (`Hysteresis`), so a value on the line does not flap. The chime plays when an
+  alert is raised, repeats every 5 min while any lasts, and waits 30 s before sounding for a
+  second alert; a mute suppresses it and the pulse but keeps tracking. Time is passed in —
+  `MainForm` uses a `Stopwatch`, so a wall-clock change cannot cut a hold or a mute short.
+  A missing reading (`null`: a temperature or VRAM figure of 0, i.e. a sensor dropout)
+  holds the state instead of ending the alert; a rule whose sensor is absent (the
+  availability latches) is passed as disabled. `MainForm.EvaluateAlerts` runs on every
+  reading in `ApplyReading`. GPU load and VRAM usage alerts are off by default: games run
+  both at the ceiling. The sound is synthesised by `Core/Alerts/Chime` into a 16-bit mono
+  WAV (bell or marimba, a few decaying sine partials) and played with `SoundPlayer`, cached
+  per sound and volume — no audio files ship. The pulse is a red frame drawn around the
+  value slot (`DrawAlertGlow`), not a fill: a hot value is already red, and red on red would
+  be unreadable; a 66 ms timer repaints only while something pulses. An alert on the VRAM
+  temperature keeps its costly NVIDIA read running even when the section is hidden
+  (`WantsVramTemperature`). Settings live in the nested `AlertSettings` (thresholds in °C;
+  the settings window converts for °F and writes a threshold back only when the user
+  edited it, so toggling the unit does not creep it by rounding).
 - **Network.** `NetworkSensor` caches the interface list: `GetAllNetworkInterfaces` cost
   ~14 ms per tick, the per-interface counters are cheap. The list is rebuilt on
   `NetworkChange` events, when an interface stops answering, and every 30 s.

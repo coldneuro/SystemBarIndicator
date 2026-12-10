@@ -7,6 +7,16 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- Alerts on extreme readings. When CPU, GPU or VRAM temperature, RAM usage or CPU load
+  stays at or above its threshold (10 seconds; a minute for CPU load), a soft chime plays
+  and the value pulses in the bar until it falls back 5 below the threshold. GPU load and
+  VRAM usage alerts are available but off by default, since games run both at the ceiling.
+  The **Alerts** block in the settings turns the whole feature, the sound (a bell or a
+  marimba, with volume and a Test button), the pulse and each rule on or off and sets the
+  thresholds; **Mute Alerts for 1 Hour** in the tray menu silences them for a while.
+
 ## [1.4.1] - 2026-12-01
 
 ### Changed

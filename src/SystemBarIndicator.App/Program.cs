@@ -1,8 +1,13 @@
 using System;
+using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.Media;
 using System.Runtime.InteropServices;
 using System.Threading.Tasks;
 using System.Windows.Forms;
+using SystemBarIndicator.Alerts;
 using SystemBarIndicator.Configuration;
 using SystemBarIndicator.Models;
 using SystemBarIndicator.Monitoring;
@@ -216,6 +221,20 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
 
         public TaskbarEdge BarEdge { get; private set; } = TaskbarEdge.Bottom;
 
+        // --- Alerts ---
+        // Evaluated on every reading (Core/Alerts/AlertMonitor); the clock is monotonic so a
+        // change of the wall clock cannot stretch or cut a hold time or a mute.
+        private readonly AlertMonitor _alerts = new();
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private AlertTick _alertTick = AlertTick.None;
+        // Repaints the bar while a value pulses; stopped the rest of the time.
+        private readonly Timer _pulseTimer;
+        private readonly ToolStripMenuItem _muteItem;
+        private SoundPlayer? _chimePlayer;
+        private string? _chimeKey;
+        private const double PulsePeriodSeconds = 1.4;
+        private static readonly TimeSpan MuteDuration = TimeSpan.FromHours(1);
+
         /// <summary>Sensor availability — the settings window marks unavailable sections with it.</summary>
         public bool HasCpuTempSensor => _hasCpuTemp;
         public bool HasGpuSensor => _hasGpu;
@@ -265,7 +284,7 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             if (settingsError != null)
                 Logger.Error("SettingsStore.Load", settingsError);
 
-            _poller = new SensorPoller(_settings.UpdateIntervalMs, _settings.ShowGpuVramTemp);
+            _poller = new SensorPoller(_settings.UpdateIntervalMs, WantsVramTemperature(_settings));
             _positionUserDefined = _settings.BarRight.HasValue && _settings.BarTop.HasValue;
             _theme = BarTheme.Create(_settings);
 
@@ -299,6 +318,9 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             _menu.Items.Add("Settings...", null, (s, e) => OpenSettings());
             _menu.Items.Add("Reset Position", null, (s, e) => ResetPosition());
             _menu.Items.Add("Check for Updates...", null, async (s, e) => await RunUpdateCheckAsync(manual: true));
+            _muteItem = new ToolStripMenuItem("Mute Alerts for 1 Hour", null, (s, e) => ToggleAlertMute());
+            _menu.Items.Add(_muteItem);
+            _menu.Opening += (s, e) => UpdateMuteItem();
             _menu.Items.Add(new ToolStripSeparator());
             _menu.Items.Add("Exit", null, (s, e) => { _trayIcon.Visible = false; Application.Exit(); });
             _trayIcon.ContextMenuStrip = _menu;
@@ -315,6 +337,10 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
 
             // Settings writes are deferred: dragging the bar and moving a slider must not
             // cause a storm of disk writes.
+            // ~15 frames a second is smooth enough for a slow pulse; a frame costs well under 1 ms.
+            _pulseTimer = new Timer { Interval = 66 };
+            _pulseTimer.Tick += (s, e) => this.Invalidate();
+
             _saveTimer = new Timer { Interval = 1500 };
             _saveTimer.Tick += (s, e) => { _saveTimer.Stop(); FlushSettings(); };
 
@@ -538,6 +564,7 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
                 _hasGpuVramUsage |= reading.GpuVramUsage > 0f;
                 _diskAvailable = reading.DiskAvailable;
 
+                EvaluateAlerts();
                 PublishSnapshot();
 
                 if (_graphOverlay != null && !_graphOverlay.IsDisposed)
@@ -566,12 +593,7 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             float netUl = _netUpEma.Update(_current.NetUp);
             _netScale.Update(Math.Max(netDl, netUl));
 
-            // NotifyIcon pushes every assignment to the shell (Shell_NotifyIcon), so the
-            // tooltip is only touched when its text actually changes.
-            string tooltip = string.Format("CPU: {0:F0}% | RAM: {1:F0}% | GPU: {2:F0}%",
-                _current.CpuUsage, _current.RamUsage, _current.GpuUsage);
-            if (tooltip != _trayIcon.Text)
-                _trayIcon.Text = tooltip;
+            UpdateTrayTooltip();
 
             this.Invalidate();
 
@@ -590,6 +612,185 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
                 NetDown = _current.NetDown,
                 NetUp = _current.NetUp
             });
+        }
+
+        // --- Alerts ---
+
+        /// <summary>
+        /// Whether the VRAM temperature must be read: its NVIDIA read is costly, so it runs
+        /// only while something uses it — the bar section or an alert on it.
+        /// </summary>
+        private static bool WantsVramTemperature(AppSettings s) =>
+            s.ShowGpuVramTemp || (s.Alerts.Enabled && s.Alerts.VramTemp.Enabled);
+
+        private bool AlertSensorAvailable(AlertMetric metric) => metric switch
+        {
+            AlertMetric.CpuTemp => _hasCpuTemp,
+            AlertMetric.GpuTemp => _hasGpuTemp,
+            AlertMetric.VramTemp => _hasGpuVramTemp,
+            AlertMetric.GpuLoad => _hasGpu,
+            AlertMetric.VramUsage => _hasGpuVramUsage,
+            _ => true
+        };
+
+        // A zero temperature or VRAM figure is a missing reading, not a cold part: the
+        // monitor then holds its state instead of ending an alert.
+        private float? AlertReading(AlertMetric metric)
+        {
+            static float? Present(float v) => v > 0f ? v : null;
+            return metric switch
+            {
+                AlertMetric.CpuTemp => Present(_current.CpuTemperature),
+                AlertMetric.GpuTemp => Present(_current.GpuTemperature),
+                AlertMetric.VramTemp => Present(_current.GpuVramTemperature),
+                AlertMetric.Ram => _current.RamUsage,
+                AlertMetric.CpuLoad => _current.CpuUsage,
+                AlertMetric.GpuLoad => _current.GpuUsage,
+                AlertMetric.VramUsage => Present(_current.GpuVramUsage),
+                _ => null
+            };
+        }
+
+        private string FormatAlertValue(AlertMetric metric, float value) =>
+            AlertMetrics.IsTemperature(metric)
+                ? Formatting.FormatTemperature(value, _settings.UseFahrenheit)
+                : Formatting.FormatPercent(value);
+
+        private void EvaluateAlerts()
+        {
+            var a = _settings.Alerts;
+            if (!a.Enabled)
+            {
+                _alerts.Reset();
+                _alertTick = AlertTick.None;
+                UpdatePulseTimer();
+                return;
+            }
+
+            var inputs = new AlertInput[AlertMetrics.All.Length];
+            for (int i = 0; i < inputs.Length; i++)
+            {
+                var metric = AlertMetrics.All[i];
+                var rule = a.Rule(metric);
+                inputs[i] = new AlertInput(metric, rule.Enabled && AlertSensorAvailable(metric),
+                    (float)rule.Threshold, AlertReading(metric));
+            }
+            _alertTick = _alerts.Update(inputs, _clock.Elapsed);
+
+            foreach (var raised in _alertTick.Raised)
+                Logger.Info($"alert: {AlertMetrics.DisplayName(raised.Metric)} {FormatAlertValue(raised.Metric, raised.Value)} " +
+                            $"(threshold {FormatAlertValue(raised.Metric, raised.Threshold)})" +
+                            (_alertTick.Muted ? ", muted" : ""));
+            foreach (var cleared in _alertTick.Cleared)
+                Logger.Info($"alert over: {AlertMetrics.DisplayName(cleared)}");
+
+            if (_alertTick.Chime && a.Sound)
+                PlayChime(a.SoundName, a.Volume / 100.0);
+            UpdatePulseTimer();
+        }
+
+        /// <summary>The tray tooltip's alert line: what is high, by how much, for how long.</summary>
+        private string AlertSummary()
+        {
+            var now = _clock.Elapsed;
+            var parts = new System.Collections.Generic.List<string>();
+            foreach (var alert in _alertTick.Active)
+            {
+                var held = now - alert.Since;
+                parts.Add($"{AlertMetrics.DisplayName(alert.Metric)} {FormatAlertValue(alert.Metric, alert.Value)} " +
+                          $"for {(int)held.TotalMinutes}:{held.Seconds:00}");
+            }
+            string text = "Alert: " + string.Join(", ", parts);
+            if (_alerts.MutedUntil(now) is { } until)
+                text += $" (muted until {DateTime.Now + (until - now):HH:mm})";
+            return text;
+        }
+
+        private void UpdatePulseTimer()
+        {
+            bool pulse = _settings.Alerts.Enabled && _settings.Alerts.Pulse &&
+                         !_alerts.IsMuted(_clock.Elapsed) && _alertTick.Active.Count > 0;
+            if (pulse == _pulseTimer.Enabled)
+                return;
+            _pulseTimer.Enabled = pulse;
+            this.Invalidate(); // draw or remove the glow at once
+        }
+
+        private bool IsPulsing(AlertMetric metric)
+        {
+            if (!_pulseTimer.Enabled)
+                return false;
+            foreach (var alert in _alertTick.Active)
+            {
+                if (alert.Metric == metric)
+                    return true;
+            }
+            return false;
+        }
+
+        private void ToggleAlertMute()
+        {
+            var now = _clock.Elapsed;
+            if (_alerts.IsMuted(now))
+            {
+                _alerts.Unmute();
+                Logger.Info("alerts unmuted");
+            }
+            else
+            {
+                _alerts.MuteUntil(now + MuteDuration);
+                Logger.Info($"alerts muted until {DateTime.Now + MuteDuration:HH:mm}");
+            }
+            UpdatePulseTimer();
+            UpdateTrayTooltip(); // otherwise only with the next reading
+        }
+
+        private void UpdateMuteItem()
+        {
+            var now = _clock.Elapsed;
+            _muteItem.Visible = _settings.Alerts.Enabled;
+            _muteItem.Text = _alerts.MutedUntil(now) is { } until
+                ? $"Unmute Alerts (muted until {DateTime.Now + (until - now):HH:mm})"
+                : "Mute Alerts for 1 Hour";
+        }
+
+        // NotifyIcon pushes every assignment to the shell (Shell_NotifyIcon), so the
+        // tooltip is only touched when its text actually changes.
+        private void UpdateTrayTooltip()
+        {
+            string tooltip = string.Format("CPU: {0:F0}% | RAM: {1:F0}% | GPU: {2:F0}%",
+                _current.CpuUsage, _current.RamUsage, _current.GpuUsage);
+            if (_alertTick.Active.Count > 0)
+                tooltip += "\n" + AlertSummary();
+            if (tooltip.Length > 127) // the shell's limit; NotifyIcon throws past it
+                tooltip = tooltip[..127];
+            if (tooltip != _trayIcon.Text)
+                _trayIcon.Text = tooltip;
+        }
+
+        /// <summary>
+        /// Plays an alert sound. Public for the settings window's Test button. The WAV is
+        /// synthesised once per sound and volume and kept; playback is asynchronous.
+        /// </summary>
+        public void PlayChime(string name, double volume)
+        {
+            try
+            {
+                string key = name + "|" + volume.ToString("0.00", CultureInfo.InvariantCulture);
+                if (_chimePlayer == null || _chimeKey != key)
+                {
+                    _chimePlayer?.Dispose();
+                    _chimePlayer = new SoundPlayer(new MemoryStream(Chime.Render(name, volume)));
+                    _chimePlayer.Load();
+                    _chimeKey = key;
+                }
+                _chimePlayer.Play();
+            }
+            catch (Exception ex)
+            {
+                // No audio device, a busy driver: the visual signal still works.
+                Logger.Error("PlayChime", ex);
+            }
         }
 
         private void OpenGraphOverlay()
@@ -827,7 +1028,14 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
                 _poller.IntervalMs = next.UpdateIntervalMs;
                 ApplySmoothingRates(next.UpdateIntervalMs);
             }
-            _poller.WantVramTemperature = next.ShowGpuVramTemp;
+            _poller.WantVramTemperature = WantsVramTemperature(next);
+
+            if (!next.Alerts.Enabled)
+            {
+                _alerts.Reset();
+                _alertTick = AlertTick.None;
+            }
+            UpdatePulseTimer();
 
             this.Invalidate();
             MarkSettingsDirty();
@@ -971,13 +1179,13 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
                 x = Separate(g, x, y, lineHeight, ref anyDrawn);
                 if (s.ShowCpu)
                 {
-                    x = DrawSection(g, "CPU", Formatting.FormatPercent(_current.CpuUsage), _current.CpuUsage / 100f, x, y, lineHeight);
+                    x = DrawSection(g, "CPU", Formatting.FormatPercent(_current.CpuUsage), _current.CpuUsage / 100f, x, y, lineHeight, AlertMetric.CpuLoad);
                     x += ValueGap;
                     trailingGap = ValueGap;
                 }
                 if (cpuTemp)
                 {
-                    x = DrawTemp(g, _current.CpuTemperature, x, y, lineHeight);
+                    x = DrawTemp(g, _current.CpuTemperature, x, y, lineHeight, AlertMetric.CpuTemp);
                     x += TempGap;
                     trailingGap = TempGap;
                 }
@@ -986,7 +1194,7 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             if (s.ShowRam)
             {
                 x = Separate(g, x, y, lineHeight, ref anyDrawn);
-                x = DrawSection(g, "RAM", Formatting.FormatPercent(_current.RamUsage), _current.RamUsage / 100f, x, y, lineHeight);
+                x = DrawSection(g, "RAM", Formatting.FormatPercent(_current.RamUsage), _current.RamUsage / 100f, x, y, lineHeight, AlertMetric.Ram);
                 x += ValueGap;
                 trailingGap = ValueGap;
             }
@@ -1000,13 +1208,13 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
                 x = Separate(g, x, y, lineHeight, ref anyDrawn);
                 if (gpu)
                 {
-                    x = DrawSection(g, "GPU", Formatting.FormatPercent(_current.GpuUsage), _current.GpuUsage / 100f, x, y, lineHeight);
+                    x = DrawSection(g, "GPU", Formatting.FormatPercent(_current.GpuUsage), _current.GpuUsage / 100f, x, y, lineHeight, AlertMetric.GpuLoad);
                     x += ValueGap;
                     trailingGap = ValueGap;
                 }
                 if (gpuTemp)
                 {
-                    x = DrawTemp(g, _current.GpuTemperature, x, y, lineHeight);
+                    x = DrawTemp(g, _current.GpuTemperature, x, y, lineHeight, AlertMetric.GpuTemp);
                     x += TempGap;
                     trailingGap = TempGap;
                 }
@@ -1019,13 +1227,13 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
                     if (vramUsage)
                     {
                         x = DrawValueSlot(g, Formatting.FormatPercent(_current.GpuVramUsage), "100%",
-                            GetLoadBrush(_current.GpuVramUsage / 100f), x, y, lineHeight);
+                            GetLoadBrush(_current.GpuVramUsage / 100f), x, y, lineHeight, AlertMetric.VramUsage);
                         x += ValueGap;
                         trailingGap = ValueGap;
                     }
                     if (vramTemp)
                     {
-                        x = DrawTemp(g, _current.GpuVramTemperature, x, y, lineHeight);
+                        x = DrawTemp(g, _current.GpuVramTemperature, x, y, lineHeight, AlertMetric.VramTemp);
                         x += TempGap;
                         trailingGap = TempGap;
                     }
@@ -1153,7 +1361,8 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             g.FillPath(brush, path);
         }
 
-        private int DrawSection(Graphics g, string label, string value, float loadPercent, int x, int y, int lineHeight)
+        private int DrawSection(Graphics g, string label, string value, float loadPercent, int x, int y, int lineHeight,
+            AlertMetric alert)
         {
             Brush loadBrush = GetLoadBrush(loadPercent);
 
@@ -1162,28 +1371,61 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             x += (int)ls.Width + 2;
 
             // The slot is sized by the widest value: the right edge and the "%" never move.
-            return DrawValueSlot(g, value, "100%", loadBrush, x, y, lineHeight);
+            return DrawValueSlot(g, value, "100%", loadBrush, x, y, lineHeight, alert);
         }
 
-        private int DrawTemp(Graphics g, float celsius, int x, int y, int lineHeight)
+        private int DrawTemp(Graphics g, float celsius, int x, int y, int lineHeight, AlertMetric alert)
         {
             // The colour is always computed from Celsius: the LoadLevels thresholds are
             // defined in it, and the display unit must not affect the colour coding.
             bool fahrenheit = _settings.UseFahrenheit;
             string text = Formatting.FormatTemperature(celsius, fahrenheit);
             string template = Formatting.TemperatureSlotTemplate(fahrenheit);
-            return DrawValueSlot(g, text, template, GetTempBrush(celsius), x, y, lineHeight);
+            return DrawValueSlot(g, text, template, GetTempBrush(celsius), x, y, lineHeight, alert);
         }
 
         // Draws a value right-aligned in a fixed-width slot (sized by a template).
         // The slot width is measured on the current Graphics: under PerMonitorV2 it follows
         // the DPI, so the pixel width must not be cached between frames.
-        private int DrawValueSlot(Graphics g, string value, string template, Brush brush, int x, int y, int lineHeight)
+        private int DrawValueSlot(Graphics g, string value, string template, Brush brush, int x, int y, int lineHeight,
+            AlertMetric? alert = null)
         {
             int slotW = (int)Math.Ceiling(g.MeasureString(template, _theme.MainFont).Width);
+            if (alert is { } metric && IsPulsing(metric))
+                DrawAlertGlow(g, x, y, slotW, lineHeight);
             var rect = new RectangleF(x, y, slotW, lineHeight);
             g.DrawString(value, _theme.MainFont, brush, rect, ValueRightAligned);
             return x + slotW;
+        }
+
+        // A soft red frame that breathes around the value. The text itself keeps its colour:
+        // a filled red background under red text (a hot reading is already red) would make
+        // the number unreadable at the peak of the pulse.
+        private void DrawAlertGlow(Graphics g, int x, int y, int slotW, int lineHeight)
+        {
+            double phase = _clock.Elapsed.TotalSeconds * 2 * Math.PI / PulsePeriodSeconds;
+            double level = 0.5 - 0.5 * Math.Cos(phase); // 0..1..0, eased at both ends
+            float scale = (float)(DeviceDpi / 96.0 * _settings.FontScale);
+            var rect = new RectangleF(x - 3 * scale, y - 1, slotW + 5 * scale, lineHeight + 1);
+
+            using (var fill = new SolidBrush(Color.FromArgb((int)(45 * level), 244, 67, 54)))
+                FillRoundRect(g, fill, rect.X, rect.Y, rect.Width, rect.Height, 4f * scale);
+            using var pen = new Pen(Color.FromArgb((int)(50 + 190 * level), 244, 67, 54), 1.5f * scale);
+            using var path = RoundRectPath(rect.X, rect.Y, rect.Width, rect.Height, 4f * scale);
+            g.DrawPath(pen, path);
+        }
+
+        private static System.Drawing.Drawing2D.GraphicsPath RoundRectPath(float x, float y, float w, float h, float r)
+        {
+            var path = new System.Drawing.Drawing2D.GraphicsPath();
+            r = Math.Min(r, Math.Min(w, h) / 2f);
+            float d = r * 2f;
+            path.AddArc(x, y, d, d, 180, 90);
+            path.AddArc(x + w - d, y, d, d, 270, 90);
+            path.AddArc(x + w - d, y + h - d, d, d, 0, 90);
+            path.AddArc(x, y + h - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
         }
 
         private static Brush BrushFor(LoadLevel level) => level switch
@@ -1281,6 +1523,7 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             _topmostTimer.Stop();
             _saveTimer.Stop();
             _updateCheckTimer.Stop();
+            _pulseTimer.Stop();
             FlushSettings();
 
             if (_settingsForm != null && !_settingsForm.IsDisposed)
@@ -1299,6 +1542,8 @@ private readonly string _settingsPath = SettingsStore.DefaultPath;
             _topmostTimer.Dispose();
             _saveTimer.Dispose();
             _updateCheckTimer.Dispose();
+            _pulseTimer.Dispose();
+            _chimePlayer?.Dispose();
             base.OnFormClosing(e);
         }
 
